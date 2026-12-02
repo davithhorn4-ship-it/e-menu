@@ -11,6 +11,8 @@ import { Prisma, Role } from '@prisma/client';
 import * as argon2 from 'argon2';
 
 import { LocalFileStorage } from 'src/common/storage/local-file-storage';
+import { AuditService } from 'src/modules/audit/audit.service';
+import { BranchAccessService } from 'src/modules/branches/branch-access.service';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
@@ -43,12 +45,54 @@ export type SafeUser = Prisma.UserGetPayload<{
   select: typeof SAFE_USER_SELECT;
 }>;
 
+/** branchIds: null = every branch (admins); otherwise the branches they work in. */
+export type WithBranches<T> = T & { branchIds: string[] | null };
+
 @Injectable()
 export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: LocalFileStorage,
+    private readonly branchAccess: BranchAccessService,
+    private readonly audit: AuditService,
   ) {}
+
+  /** Adds branchIds (the branches the person works in) to a user. */
+  async withBranches<T extends { id: string; role: Role }>(
+    user: T,
+  ): Promise<WithBranches<T>> {
+    return { ...user, branchIds: await this.branchAccess.branchIdsOf(user) };
+  }
+
+  /** withBranches for a list, with one query. */
+  async withBranchesMany<T extends { id: string; role: Role }>(
+    users: T[],
+  ): Promise<WithBranches<T>[]> {
+    const map = await this.branchAccess.branchIdsOfMany(users);
+    // null is a real value (every branch); only a missing entry means none.
+    return users.map((u) => ({
+      ...u,
+      branchIds: map.has(u.id) ? (map.get(u.id) as string[] | null) : [],
+    }));
+  }
+
+  /** Sets the branches a manager or staff member works in. */
+  async setBranches(
+    id: string,
+    branchIds: string[],
+    actor: Actor,
+  ): Promise<WithBranches<SafeUser>> {
+    const target = await this.findSafeById(id);
+    if (target.id !== actor.userId) this.assertCanManage(actor, target.role);
+    else {
+      throw new BadRequestException({
+        code: 'CANNOT_CHANGE_OWN_ACCESS',
+        message: 'You cannot change your own branches',
+      });
+    }
+    const saved = await this.branchAccess.setBranches(target, branchIds);
+    return { ...target, branchIds: saved };
+  }
 
   async findSafeById(id: string): Promise<SafeUser> {
     const user = await this.prisma.user.findUnique({
@@ -93,7 +137,7 @@ export class UsersService {
     ]);
 
     return {
-      items,
+      items: await this.withBranchesMany(items),
       pagination: {
         page,
         limit,
@@ -108,7 +152,7 @@ export class UsersService {
     this.assertCanManage(actor, role);
 
     try {
-      return await this.prisma.user.create({
+      const user = await this.prisma.user.create({
         data: {
           fullName: dto.fullName.trim(),
           email: this.normalizeEmail(dto.email),
@@ -122,6 +166,13 @@ export class UsersService {
         },
         select: SAFE_USER_SELECT,
       });
+      await this.audit.record({
+        actorId: actor.userId,
+        action: 'STAFF_CREATED',
+        target: user.email,
+        summary: `role ${user.role}`,
+      });
+      return user;
     } catch (error) {
       throw this.mapUniqueEmail(error);
     }
@@ -175,6 +226,7 @@ export class UsersService {
       if (dto.photoUrl !== undefined && user.photoUrl !== target.photoUrl) {
         await this.storage.remove(target.photoUrl);
       }
+      await this.auditAccessChange(target, user, actor);
       return user;
     } catch (error) {
       throw this.mapUniqueEmail(error);
@@ -260,6 +312,12 @@ export class UsersService {
       }),
       this.prisma.refreshSession.deleteMany({ where: { userId: id } }),
     ]);
+    // Only that it happened: the password itself is never logged.
+    await this.audit.record({
+      actorId: actor.userId,
+      action: 'STAFF_PASSWORD_RESET',
+      target: target.email,
+    });
     return { id };
   }
 
@@ -274,10 +332,15 @@ export class UsersService {
     this.assertCanManage(actor, target.role);
 
     try {
-      await this.prisma.user.delete({ where: { id }, select: { id: true } });
+      // Their branch links go with the account. Later, rows that keep history
+      // (orders, audits) will reference the account and block this (P2003).
+      await this.prisma.$transaction([
+        this.prisma.shopMember.deleteMany({ where: { userId: id } }),
+        this.prisma.user.delete({ where: { id }, select: { id: true } }),
+      ]);
     } catch (error) {
-      // shop_members.user_id is ON DELETE RESTRICT: someone who works in a
-      // shop keeps their account so orders and audit history stay linked.
+      // Rows that keep history still reference this account: keep it so
+      // orders and audit history stay linked.
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2003'
@@ -291,7 +354,37 @@ export class UsersService {
       throw error;
     }
     await this.storage.remove(target.photoUrl);
+    await this.audit.record({
+      actorId: actor.userId,
+      action: 'STAFF_DELETED',
+      target: target.email,
+      summary: `role ${target.role}`,
+    });
     return { id };
+  }
+
+  /** Role changes and (de)activation are audited; profile edits are not. */
+  private async auditAccessChange(
+    before: { email: string; role: Role; isActive: boolean },
+    after: { email: string; role: Role; isActive: boolean },
+    actor: Actor,
+  ) {
+    if (before.role !== after.role) {
+      await this.audit.record({
+        actorId: actor.userId,
+        action: 'STAFF_ROLE',
+        target: after.email,
+        summary: `${before.role} → ${after.role}`,
+      });
+    }
+    if (before.isActive !== after.isActive) {
+      await this.audit.record({
+        actorId: actor.userId,
+        action: 'STAFF_UPDATED',
+        target: after.email,
+        summary: after.isActive ? 'activated' : 'deactivated',
+      });
+    }
   }
 
   /**

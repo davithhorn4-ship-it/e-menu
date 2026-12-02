@@ -64,13 +64,59 @@ describe('UsersService', () => {
       refreshSession: {
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      shopMember: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
       $transaction: jest.fn((ops) => Promise.all(ops)),
     };
     storage = {
       save: jest.fn().mockResolvedValue('/uploads/users/new.png'),
       remove: jest.fn().mockResolvedValue(undefined),
     };
-    service = new UsersService(prisma, storage as any);
+    branchAccess = {
+      branchIdsOf: jest.fn().mockResolvedValue(['b-1']),
+      branchIdsOfMany: jest.fn((users: any[]) =>
+        Promise.resolve(new Map(users.map((u) => [u.id, u.role === Role.ADMIN ? null : ['b-1']]))),
+      ),
+      setBranches: jest.fn((_u: any, ids: string[]) => Promise.resolve(ids)),
+    };
+    service = new UsersService(prisma, storage as any, branchAccess, { record: jest.fn() } as any);
+  });
+
+  let branchAccess: any;
+
+  describe('branches', () => {
+    it('adds branchIds to every listed user (null = all branches for admins)', async () => {
+      prisma.user.findMany.mockResolvedValue([row(), row({ id: 'a', role: Role.ADMIN })]);
+      const { items } = await service.listUsers({ page: 1, limit: 10 } as any);
+      expect(items.map((u: any) => u.branchIds)).toEqual([['b-1'], null]);
+      expect(branchAccess.branchIdsOfMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('a manager may set the branches of a staff member', async () => {
+      const user = await service.setBranches('staff-2', ['b-1', 'b-2'], manager);
+      expect(branchAccess.setBranches).toHaveBeenCalledWith(expect.objectContaining({ id: 'staff-2' }), ['b-1', 'b-2']);
+      expect(user.branchIds).toEqual(['b-1', 'b-2']);
+    });
+
+    it('a manager may not set the branches of another manager', async () => {
+      prisma.user.findUnique.mockResolvedValue(row({ id: 'm-2', role: Role.MANAGER }));
+      await expect(service.setBranches('m-2', [], manager)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(branchAccess.setBranches).not.toHaveBeenCalled();
+    });
+
+    it('nobody changes their own branches', async () => {
+      prisma.user.findUnique.mockResolvedValue(row({ id: manager.userId, role: Role.MANAGER }));
+      await expect(service.setBranches(manager.userId, [], manager)).rejects.toMatchObject({
+        response: { code: 'CANNOT_CHANGE_OWN_ACCESS' },
+      });
+    });
+
+    it('deleting a user removes their branch links in the same transaction', async () => {
+      await service.deleteUser('staff-2', admin);
+      expect(prisma.shopMember.deleteMany).toHaveBeenCalledWith({ where: { userId: 'staff-2' } });
+      expect(prisma.$transaction).toHaveBeenCalled();
+    });
   });
 
   it('never selects the password hash', () => {

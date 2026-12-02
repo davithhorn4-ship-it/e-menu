@@ -17,6 +17,7 @@ const PROFILE_SELECT = {
   name: true,
   nameKm: true,
   logoUrl: true,
+  coverUrl: true,
   defaultLanguage: true,
   baseCurrency: true,
   showSecondCurrency: true,
@@ -42,7 +43,26 @@ const toProfile = (row: ProfileRow): ShopProfile => ({
   servicePercent: row.servicePercent.toNumber(),
 });
 
-/** Name, logo, language and money settings of the current shop. */
+/** Cover photos are wide and often straight from a phone, so they may be bigger. */
+export const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+type ShopImage = 'logo' | 'cover';
+const IMAGES = {
+  logo: {
+    field: 'logoUrl',
+    code: 'LOGO',
+    label: 'logo',
+    maxBytes: MAX_PHOTO_BYTES,
+  },
+  cover: {
+    field: 'coverUrl',
+    code: 'COVER',
+    label: 'cover photo',
+    maxBytes: MAX_COVER_BYTES,
+  },
+} as const;
+
+/** Name, logo, cover photo, language and money settings of the current shop. */
 @Injectable()
 export class ShopProfileService {
   constructor(
@@ -90,24 +110,47 @@ export class ShopProfileService {
   }
 
   /** Stores an uploaded logo (JPEG, PNG or WebP, max 2 MB); the type comes from the bytes. */
-  async setLogo(file: { buffer?: Buffer } | undefined): Promise<ShopProfile> {
+  setLogo(file: { buffer?: Buffer } | undefined): Promise<ShopProfile> {
+    return this.setImage('logo', file);
+  }
+
+  /** Clears the logo and deletes the uploaded file. */
+  removeLogo(): Promise<ShopProfile> {
+    return this.removeImage('logo');
+  }
+
+  /** Stores the guest menu cover photo (JPEG, PNG or WebP, max 5 MB). */
+  setCover(file: { buffer?: Buffer } | undefined): Promise<ShopProfile> {
+    return this.setImage('cover', file);
+  }
+
+  /** Back to the brand colour; deletes the uploaded file. */
+  removeCover(): Promise<ShopProfile> {
+    return this.removeImage('cover');
+  }
+
+  private async setImage(
+    kind: ShopImage,
+    file: { buffer?: Buffer } | undefined,
+  ): Promise<ShopProfile> {
+    const { field, code, label, maxBytes } = IMAGES[kind];
     const bytes = file?.buffer;
     if (!bytes?.length) {
       throw new BadRequestException({
-        code: 'LOGO_REQUIRED',
+        code: `${code}_REQUIRED`,
         message: 'Send the image as multipart/form-data in the "file" field.',
       });
     }
-    if (bytes.length > MAX_PHOTO_BYTES) {
+    if (bytes.length > maxBytes) {
       throw new PayloadTooLargeException({
-        code: 'LOGO_TOO_LARGE',
-        message: 'The logo must be 2 MB or smaller.',
+        code: `${code}_TOO_LARGE`,
+        message: `The ${label} must be ${maxBytes / 1024 / 1024} MB or smaller.`,
       });
     }
     const type = detectPhotoType(bytes);
     if (!type) {
       throw new UnsupportedMediaTypeException({
-        code: 'LOGO_TYPE_NOT_ALLOWED',
+        code: `${code}_TYPE_NOT_ALLOWED`,
         message: 'Upload a JPEG, PNG or WebP image.',
       });
     }
@@ -118,26 +161,26 @@ export class ShopProfileService {
     try {
       row = await this.prisma.shop.update({
         where: { id: current.id },
-        data: { logoUrl: url },
+        data: { [field]: url },
         select: PROFILE_SELECT,
       });
     } catch (error) {
       await this.storage.remove(url);
       throw error;
     }
-    await this.storage.remove(current.logoUrl);
+    await this.storage.remove(current[field]);
     return toProfile(row);
   }
 
-  /** Clears the logo and deletes the uploaded file. */
-  async removeLogo(): Promise<ShopProfile> {
+  private async removeImage(kind: ShopImage): Promise<ShopProfile> {
+    const { field } = IMAGES[kind];
     const current = await this.row();
     const row = await this.prisma.shop.update({
       where: { id: current.id },
-      data: { logoUrl: null },
+      data: { [field]: null },
       select: PROFILE_SELECT,
     });
-    await this.storage.remove(current.logoUrl);
+    await this.storage.remove(current[field]);
     return toProfile(row);
   }
 

@@ -30,6 +30,10 @@ describe('CategoriesService', () => {
         update: jest.fn(({ data }) => Promise.resolve(row(data))),
         delete: jest.fn().mockResolvedValue({ id: 'c-1' }),
       },
+      product: {
+        count: jest.fn().mockResolvedValue(0),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
       $transaction: jest.fn((ops) => Promise.all(ops)),
     };
     const shops = { currentShopId: jest.fn().mockResolvedValue(SHOP) };
@@ -109,7 +113,22 @@ describe('CategoriesService', () => {
     expect(prisma.category.update).not.toHaveBeenCalled();
   });
 
-  it('answers 409 CATEGORY_IN_USE when products still reference it', async () => {
+  it('answers 409 CATEGORY_IN_USE while live products are in it', async () => {
+    prisma.category.findFirst.mockResolvedValueOnce(row());
+    prisma.product.count.mockResolvedValueOnce(3);
+    await expect(service.remove('c-1')).rejects.toMatchObject({ response: { code: 'CATEGORY_IN_USE' } });
+    expect(prisma.product.count.mock.calls[0][0].where).toEqual({ categoryId: 'c-1', deletedAt: null });
+    expect(prisma.category.delete).not.toHaveBeenCalled();
+  });
+
+  it('removes soft-deleted products together with the category', async () => {
+    prisma.category.findFirst.mockResolvedValueOnce(row());
+    await service.remove('c-1');
+    expect(prisma.product.deleteMany).toHaveBeenCalledWith({ where: { categoryId: 'c-1', deletedAt: { not: null } } });
+    expect(prisma.category.delete).toHaveBeenCalled();
+  });
+
+  it('answers 409 when history rows still reference it (P2003)', async () => {
     prisma.category.findFirst.mockResolvedValueOnce(row());
     prisma.category.delete.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError('fk', { code: 'P2003', clientVersion: 'test' }),

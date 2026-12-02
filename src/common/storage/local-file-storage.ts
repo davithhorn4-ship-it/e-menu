@@ -30,7 +30,7 @@ export class LocalFileStorage {
 
   /** Saves the bytes; returns the public URL path. */
   async save(
-    folder: 'users' | 'shops',
+    folder: 'users' | 'shops' | 'products',
     bytes: Buffer,
     ext: string,
   ): Promise<string> {

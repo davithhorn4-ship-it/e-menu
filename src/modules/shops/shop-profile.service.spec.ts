@@ -16,6 +16,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   name: 'My Restaurant',
   nameKm: '',
   logoUrl: null as string | null,
+  coverUrl: null as string | null,
   defaultLanguage: 'km',
   baseCurrency: 'USD',
   showSecondCurrency: true,
@@ -118,5 +119,30 @@ describe('ShopProfileService', () => {
     const profile = await service.removeLogo();
     expect(profile.logoUrl).toBeNull();
     expect(storage.remove).toHaveBeenCalledWith('/uploads/shops/old.png');
+  });
+
+  it('stores a cover photo up to 5 MB, leaving the logo alone', async () => {
+    current = row({ logoUrl: '/uploads/shops/logo.png', coverUrl: '/uploads/shops/old-cover.png' });
+    const big = Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]);
+    const profile = await service.setCover({ buffer: big });
+    expect(prisma.shop.update.mock.calls[0][0].data).toEqual({ coverUrl: '/uploads/shops/new.png' });
+    expect(profile.coverUrl).toBe('/uploads/shops/new.png');
+    expect(profile.logoUrl).toBe('/uploads/shops/logo.png');
+    expect(storage.remove).toHaveBeenCalledWith('/uploads/shops/old-cover.png');
+    expect(storage.remove).not.toHaveBeenCalledWith('/uploads/shops/logo.png');
+  });
+
+  it('rejects a cover over 5 MB or not an image', async () => {
+    await expect(service.setCover({ buffer: Buffer.alloc(5 * 1024 * 1024 + 1) })).rejects.toMatchObject({ response: { code: 'COVER_TOO_LARGE' } });
+    await expect(service.setCover({ buffer: Buffer.from('<svg></svg>') })).rejects.toMatchObject({ response: { code: 'COVER_TYPE_NOT_ALLOWED' } });
+    await expect(service.setCover(undefined)).rejects.toMatchObject({ response: { code: 'COVER_REQUIRED' } });
+    expect(storage.save).not.toHaveBeenCalled();
+  });
+
+  it('removeCover clears coverUrl and deletes the file', async () => {
+    current = row({ coverUrl: '/uploads/shops/old-cover.png' });
+    const profile = await service.removeCover();
+    expect(profile.coverUrl).toBeNull();
+    expect(storage.remove).toHaveBeenCalledWith('/uploads/shops/old-cover.png');
   });
 });

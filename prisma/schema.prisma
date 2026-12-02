@@ -30,6 +30,13 @@ model User {
   updatedSettings   AppSetting[]     @relation("AppSettingUpdatedBy")
   tokens            UserToken[]
   shopMemberships   ShopMember[]
+  publishedMenus    MenuVersion[]
+  orderEvents       OrderEvent[]     @relation("OrderEventActor")
+  collectedPayments Payment[]        @relation("PaymentCollectedBy")
+  refunds           Refund[]         @relation("RefundCreatedBy")
+  handledCalls      ServiceCall[]    @relation("ServiceCallHandledBy")
+  shiftCloses       ShiftClose[]     @relation("ShiftClosedBy")
+  auditLogs         AuditLog[]       @relation("AuditActor")
 
   @@index([role])
   @@map("users")
@@ -161,27 +168,34 @@ enum ShopRole {
 /// Money everywhere is integer minor units of the shop's base currency
 /// (USD cents, KHR riel).
 model Shop {
-  id                 String       @id @default(uuid())
+  id                 String          @id @default(uuid())
   name               String
-  nameKm             String       @default("") @map("name_km")
-  logoUrl            String?      @map("logo_url")
-  defaultLanguage    Locale       @default(km) @map("default_language")
+  nameKm             String          @default("") @map("name_km")
+  logoUrl            String?         @map("logo_url")
+  /// Wide photo at the top of the guest menu; null = brand colour.
+  coverUrl           String?         @map("cover_url")
+  defaultLanguage    Locale          @default(km) @map("default_language")
   /// Currency prices are entered in.
-  baseCurrency       Currency     @default(USD) @map("base_currency")
+  baseCurrency       Currency        @default(USD) @map("base_currency")
   /// The guest app also shows the other currency.
-  showSecondCurrency Boolean      @default(true) @map("show_second_currency")
+  showSecondCurrency Boolean         @default(true) @map("show_second_currency")
   /// Riel per 1 USD, used to display the second currency and count the drawer.
-  exchangeRate       Int          @default(4100) @map("exchange_rate")
-  taxPercent         Decimal      @default(0) @map("tax_percent") @db.Decimal(5, 2)
-  servicePercent     Decimal      @default(0) @map("service_percent") @db.Decimal(5, 2)
+  exchangeRate       Int             @default(4100) @map("exchange_rate")
+  taxPercent         Decimal         @default(0) @map("tax_percent") @db.Decimal(5, 2)
+  servicePercent     Decimal         @default(0) @map("service_percent") @db.Decimal(5, 2)
   /// true = menu prices already include tax.
-  pricesIncludeTax   Boolean      @default(false) @map("prices_include_tax")
-  isActive           Boolean      @default(true) @map("is_active")
-  createdAt          DateTime     @default(now()) @map("created_at")
-  updatedAt          DateTime     @updatedAt @map("updated_at")
+  pricesIncludeTax   Boolean         @default(false) @map("prices_include_tax")
+  isActive           Boolean         @default(true) @map("is_active")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
   branches           Branch[]
   members            ShopMember[]
   categories         Category[]
+  products           Product[]
+  modifierGroups     ModifierGroup[]
+  menuVersions       MenuVersion[]
+  orders             Order[]
+  auditLogs          AuditLog[]
 
   @@map("shops")
 }
@@ -190,33 +204,41 @@ model Shop {
 /// branch. Branches referenced by orders are deactivated or soft-deleted
 /// (deleted_at), never removed.
 model Branch {
-  id                String             @id @default(uuid())
-  shopId            String             @map("shop_id")
+  id                String                  @id @default(uuid())
+  shopId            String                  @map("shop_id")
   name              String
-  nameKm            String             @default("") @map("name_km")
-  address           String             @default("")
-  phone             String             @default("")
+  nameKm            String                  @default("") @map("name_km")
+  address           String                  @default("")
+  phone             String                  @default("")
   /// 7 entries: { day: 0-6 (0 = Sunday), open: "07:00", close: "21:00", closed: bool }.
-  openingHours      Json               @map("opening_hours")
-  dineIn            Boolean            @default(true) @map("dine_in")
-  takeaway          Boolean            @default(true)
-  pickup            Boolean            @default(false)
+  openingHours      Json                    @map("opening_hours")
+  dineIn            Boolean                 @default(true) @map("dine_in")
+  takeaway          Boolean                 @default(true)
+  pickup            Boolean                 @default(false)
   /// Target minutes from Preparing to Ready; the order screen warns past it.
-  prepTargetMinutes Int                @default(15) @map("prep_target_minutes")
+  prepTargetMinutes Int                     @default(15) @map("prep_target_minutes")
   /// null = use the shop default.
-  taxPercent        Decimal?           @map("tax_percent") @db.Decimal(5, 2)
-  servicePercent    Decimal?           @map("service_percent") @db.Decimal(5, 2)
+  taxPercent        Decimal?                @map("tax_percent") @db.Decimal(5, 2)
+  servicePercent    Decimal?                @map("service_percent") @db.Decimal(5, 2)
   /// Order numbers look like "<prefix>-0042"; unique within the shop.
-  orderPrefix       String             @map("order_prefix") @db.VarChar(4)
+  orderPrefix       String                  @map("order_prefix") @db.VarChar(4)
   /// Last order / shift-close number handed out (UPDATE … RETURNING).
-  orderSeq          Int                @default(0) @map("order_seq")
-  closeSeq          Int                @default(0) @map("close_seq")
-  isActive          Boolean            @default(true) @map("is_active")
-  deletedAt         DateTime?          @map("deleted_at")
-  createdAt         DateTime           @default(now()) @map("created_at")
-  updatedAt         DateTime           @updatedAt @map("updated_at")
-  shop              Shop               @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  orderSeq          Int                     @default(0) @map("order_seq")
+  closeSeq          Int                     @default(0) @map("close_seq")
+  isActive          Boolean                 @default(true) @map("is_active")
+  deletedAt         DateTime?               @map("deleted_at")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
+  shop              Shop                    @relation(fields: [shopId], references: [id], onDelete: Restrict)
   memberBranches    ShopMemberBranch[]
+  productOverrides  BranchProductOverride[]
+  tables            DiningTable[]
+  qrLinks           QrLink[]
+  orders            Order[]
+  serviceCalls      ServiceCall[]
+  shiftCloses       ShiftClose[]
+  printSetting      PrintSetting?
+  auditLogs         AuditLog[]
 
   @@unique([shopId, orderPrefix])
   @@index([shopId, isActive])
@@ -266,17 +288,647 @@ model ShopMemberBranch {
 /// Menu section, e.g. "Coffee", "Rice dishes". Ordered by sort_order on the
 /// guest menu. Names are unique per shop (checked case-insensitively by the API).
 model Category {
-  id        String   @id @default(uuid())
-  shopId    String   @map("shop_id")
-  name      String   @db.VarChar(80)
-  nameKm    String   @default("") @map("name_km") @db.VarChar(80)
-  sortOrder Int      @default(0) @map("sort_order")
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  id        String    @id @default(uuid())
+  shopId    String    @map("shop_id")
+  name      String    @db.VarChar(80)
+  nameKm    String    @default("") @map("name_km") @db.VarChar(80)
+  sortOrder Int       @default(0) @map("sort_order")
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  shop      Shop      @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  products  Product[]
 
   @@unique([shopId, name])
   @@index([shopId, sortOrder])
   @@map("categories")
+}
+
+/// A dish or drink. Prices are minor units of the shop base currency. With
+/// variants (sizes), each variant has its own full price and base_price is
+/// ignored. Deleted products are soft-deleted (deleted_at): published menu
+/// versions and orders keep their own copy.
+model Product {
+  id              String                  @id @default(uuid())
+  shopId          String                  @map("shop_id")
+  categoryId      String                  @map("category_id")
+  name            String                  @db.VarChar(120)
+  nameKm          String                  @default("") @map("name_km") @db.VarChar(120)
+  description     String                  @default("") @db.VarChar(1000)
+  descriptionKm   String                  @default("") @map("description_km") @db.VarChar(1000)
+  imageUrl        String?                 @map("image_url") @db.VarChar(500)
+  basePrice       Int                     @default(0) @map("base_price")
+  /// Free text, e.g. "Contains milk, nuts".
+  allergens       String                  @default("") @db.VarChar(300)
+  sortOrder       Int                     @default(0) @map("sort_order")
+  isActive        Boolean                 @default(true) @map("is_active")
+  deletedAt       DateTime?               @map("deleted_at")
+  createdAt       DateTime                @default(now()) @map("created_at")
+  updatedAt       DateTime                @updatedAt @map("updated_at")
+  shop            Shop                    @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  category        Category                @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  variants        ProductVariant[]
+  modifierGroups  ProductModifierGroup[]
+  branchOverrides BranchProductOverride[]
+  orderItems      OrderItem[]
+
+  @@index([shopId, categoryId, sortOrder])
+  @@index([shopId, isActive])
+  @@map("products")
+}
+
+/// A size or variant with its own full price, e.g. Small $2.00 / Large $2.75.
+model ProductVariant {
+  id         String      @id @default(uuid())
+  productId  String      @map("product_id")
+  name       String      @db.VarChar(80)
+  nameKm     String      @default("") @map("name_km") @db.VarChar(80)
+  price      Int
+  sortOrder  Int         @default(0) @map("sort_order")
+  isActive   Boolean     @default(true) @map("is_active")
+  createdAt  DateTime    @default(now()) @map("created_at")
+  updatedAt  DateTime    @updatedAt @map("updated_at")
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([productId, sortOrder])
+  @@map("product_variants")
+}
+
+/// e.g. "Sugar level" (required, pick exactly 1) or "Toppings" (optional, up to 3).
+model ModifierGroup {
+  id        String                 @id @default(uuid())
+  shopId    String                 @map("shop_id")
+  name      String                 @db.VarChar(80)
+  nameKm    String                 @default("") @map("name_km") @db.VarChar(80)
+  required  Boolean                @default(false)
+  minSelect Int                    @default(0) @map("min_select")
+  maxSelect Int                    @default(1) @map("max_select")
+  createdAt DateTime               @default(now()) @map("created_at")
+  updatedAt DateTime               @updatedAt @map("updated_at")
+  shop      Shop                   @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  options   ModifierOption[]
+  products  ProductModifierGroup[]
+
+  @@unique([shopId, name])
+  @@map("modifier_groups")
+}
+
+/// One choice in a group. price_delta is added to the item price (0 = free).
+model ModifierOption {
+  id               String            @id @default(uuid())
+  groupId          String            @map("group_id")
+  name             String            @db.VarChar(80)
+  nameKm           String            @default("") @map("name_km") @db.VarChar(80)
+  priceDelta       Int               @default(0) @map("price_delta")
+  sortOrder        Int               @default(0) @map("sort_order")
+  isActive         Boolean           @default(true) @map("is_active")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+  group            ModifierGroup     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  orderItemOptions OrderItemOption[]
+
+  @@index([groupId, sortOrder])
+  @@map("modifier_options")
+}
+
+/// Which option groups a product offers, in order. A group still used by a
+/// product cannot be deleted (RESTRICT).
+model ProductModifierGroup {
+  productId String        @map("product_id")
+  groupId   String        @map("group_id")
+  sortOrder Int           @default(0) @map("sort_order")
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  group     ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([productId, groupId])
+  @@index([groupId])
+  @@map("product_modifier_groups")
+}
+
+/// Per-branch settings that apply at once, without publishing the menu.
+/// A row exists only while something differs from the product defaults.
+model BranchProductOverride {
+  branchId  String   @map("branch_id")
+  productId String   @map("product_id")
+  /// null = the product price. Ignored when the product has sizes.
+  price     Int?
+  /// Out of stock for now; guests see it but cannot order it.
+  soldOut   Boolean  @default(false) @map("sold_out")
+  /// Not sold at this branch at all.
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([branchId, productId])
+  @@index([productId])
+  @@map("branch_product_overrides")
+}
+
+/// A published, frozen copy of the menu. Guests order from the latest version;
+/// rows are never changed or deleted. Per-branch overrides stay live and are
+/// not part of the snapshot.
+model MenuVersion {
+  id              String   @id @default(uuid())
+  shopId          String   @map("shop_id")
+  /// 1, 2, 3 ... per shop.
+  version         Int
+  /// Active categories, products, sizes and option groups at publish time.
+  snapshot        Json     @db.JsonB
+  /// Counts kept beside the snapshot so the history list stays small.
+  categoryCount   Int      @map("category_count")
+  productCount    Int      @map("product_count")
+  /// null once that account is deleted; the name stays in published_by_name.
+  publishedById   String?  @map("published_by_id")
+  publishedByName String   @default("") @map("published_by_name")
+  publishedAt     DateTime @default(now()) @map("published_at")
+  shop            Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  publishedBy     User?    @relation(fields: [publishedById], references: [id], onDelete: SetNull)
+  orders          Order[]
+
+  @@unique([shopId, version])
+  @@map("menu_versions")
+}
+
+/// TABLE = a dine-in table QR; BRANCH = one QR for the counter, takeaway or pickup.
+enum QrKind {
+  TABLE
+  BRANCH
+
+  @@map("qr_kind")
+}
+
+/// A table (or counter) of a branch. Its QR code holds only the random token,
+/// never the id. Regenerating the token makes the old printed QR stop working.
+/// Tables referenced by orders are soft-deleted (deleted_at), never removed.
+model DiningTable {
+  id                 String        @id @default(uuid())
+  branchId           String        @map("branch_id")
+  kind               QrKind        @default(TABLE)
+  /// "T1", "Terrace 4", "Counter". Unique per branch among live rows (any case).
+  name               String
+  area               String        @default("")
+  seats              Int           @default(4)
+  /// Spot on the Orders table map; both null = placed automatically.
+  layoutCol          Int?          @map("layout_col")
+  layoutRow          Int?          @map("layout_row")
+  /// 22 random URL-safe characters (128 bits), printed in the QR URL.
+  token              String        @unique
+  tokenRegeneratedAt DateTime?     @map("token_regenerated_at")
+  isActive           Boolean       @default(true) @map("is_active")
+  deletedAt          DateTime?     @map("deleted_at")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  branch             Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  orders             Order[]
+  serviceCalls       ServiceCall[]
+
+  @@index([branchId])
+  @@map("dining_tables")
+}
+
+enum QrLinkType {
+  WIFI
+  MAP
+  FACEBOOK
+  TELEGRAM
+
+  @@map("qr_link_type")
+}
+
+/// Extra QR cards a branch prints: guest WiFi, Google Maps, Facebook, Telegram.
+model QrLink {
+  id           String     @id @default(uuid())
+  branchId     String     @map("branch_id")
+  type         QrLinkType
+  /// Printed on the card, e.g. "Guest WiFi".
+  label        String     @default("")
+  /// WIFI only. The password is printed on the card anyway.
+  wifiName     String     @default("") @map("wifi_name")
+  wifiPassword String     @default("") @map("wifi_password")
+  /// MAP / FACEBOOK: https link; TELEGRAM: @username or t.me link.
+  url          String     @default("")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  branch       Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([branchId])
+  @@map("qr_links")
+}
+
+// ---------------------------------------------------------------------------
+// Step 4 — orders, payments and refunds (design: docs/database-design.md §3.4)
+// The API only reads orders for now (reports, dashboard, shift close); placing
+// orders, KHQR and collecting payments come next. Money is integer minor units.
+// ---------------------------------------------------------------------------
+
+enum OrderSource {
+  GUEST
+  STAFF
+
+  @@map("order_source")
+}
+
+enum ServiceType {
+  DINE_IN
+  TAKEAWAY
+
+  @@map("service_type")
+}
+
+/// How the guest chose to pay at checkout. LATER = sent to the kitchen first.
+enum PayMode {
+  NOW
+  LATER
+
+  @@map("pay_mode")
+}
+
+/// Payment state of the whole order. Never merged with the kitchen state.
+enum PaymentStatus {
+  PENDING
+  UNPAID
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+  PART_REFUNDED
+
+  @@map("payment_status")
+}
+
+/// Kitchen state. A cleared order is SERVED (or CANCELLED).
+enum KitchenStatus {
+  NOT_RELEASED
+  RECEIVED
+  PREPARING
+  READY
+  SERVED
+  CANCELLED
+
+  @@map("kitchen_status")
+}
+
+enum PaymentMethod {
+  KHQR
+  CASH
+
+  @@map("payment_method")
+}
+
+enum PaymentAttemptStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  CANCELLED
+
+  @@map("payment_attempt_status")
+}
+
+/// The order timeline (same names as the frontend TimelineType).
+enum OrderEventType {
+  CREATED
+  PAYMENT_PENDING
+  PAY_LATER
+  PAID
+  PAYMENT_FAILED
+  PAYMENT_EXPIRED
+  NEW_PAYMENT
+  RECEIVED
+  PREPARING
+  READY
+  SERVED
+  CANCELLED
+  REFUNDED
+  TICKET_PRINTED
+  CLEARED
+
+  @@map("order_event_type")
+}
+
+model Order {
+  id               String        @id @default(uuid())
+  shopId           String        @map("shop_id")
+  branchId         String        @map("branch_id")
+  /// null = counter order without a QR row, or the table was removed.
+  tableId          String?       @map("table_id")
+  menuVersionId    String?       @map("menu_version_id")
+  /// Set when a shift close (Z report) counts the payment of this order.
+  shiftCloseId     String?       @map("shift_close_id")
+  /// "A-0042": branch prefix + number; unique per branch.
+  orderNo          String        @map("order_no") @db.VarChar(20)
+  /// Hash of the guest tracking-link token; the token itself is never stored.
+  viewTokenHash    String        @unique @map("view_token_hash")
+  source           OrderSource   @default(GUEST)
+  serviceType      ServiceType   @default(DINE_IN) @map("service_type")
+  payMode          PayMode       @default(NOW) @map("pay_mode")
+  /// Snapshot, so a renamed or removed table still reads right.
+  tableName        String        @default("") @map("table_name")
+  customerName     String        @default("") @map("customer_name") @db.VarChar(60)
+  note             String        @default("") @db.VarChar(300)
+  subtotal         Int
+  service          Int           @default(0)
+  tax              Int           @default(0)
+  total            Int
+  refundedAmount   Int           @default(0) @map("refunded_amount")
+  currency         Currency      @default(USD)
+  paymentStatus    PaymentStatus @default(PENDING) @map("payment_status")
+  kitchenStatus    KitchenStatus @default(NOT_RELEASED) @map("kitchen_status")
+  paidAt           DateTime?     @map("paid_at")
+  kitchenPrintedAt DateTime?     @map("kitchen_printed_at")
+  printCount       Int           @default(0) @map("print_count")
+  clearedAt        DateTime?     @map("cleared_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  shop             Shop          @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  branch           Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  table            DiningTable?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  menuVersion      MenuVersion?  @relation(fields: [menuVersionId], references: [id], onDelete: SetNull)
+  shiftClose       ShiftClose?   @relation(fields: [shiftCloseId], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  events           OrderEvent[]
+  payments         Payment[]
+  refunds          Refund[]
+
+  @@unique([branchId, orderNo])
+  @@index([branchId, createdAt])
+  @@index([branchId, paymentStatus])
+  @@index([branchId, kitchenStatus])
+  @@index([shopId, paidAt])
+  @@map("orders")
+}
+
+/// Frozen copy of what was ordered: menu edits never change past orders.
+model OrderItem {
+  id            String            @id @default(uuid())
+  orderId       String            @map("order_id")
+  productId     String?           @map("product_id")
+  variantId     String?           @map("variant_id")
+  name          String            @db.VarChar(120)
+  nameKm        String            @default("") @map("name_km") @db.VarChar(120)
+  variantName   String            @default("") @map("variant_name") @db.VarChar(80)
+  variantNameKm String            @default("") @map("variant_name_km") @db.VarChar(80)
+  /// Price of one, options included.
+  unitPrice     Int               @map("unit_price")
+  quantity      Int
+  lineTotal     Int               @map("line_total")
+  note          String            @default("") @db.VarChar(200)
+  sortOrder     Int               @default(0) @map("sort_order")
+  order         Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product       Product?          @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant       ProductVariant?   @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  options       OrderItemOption[]
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model OrderItemOption {
+  id          String          @id @default(uuid())
+  orderItemId String          @map("order_item_id")
+  optionId    String?         @map("option_id")
+  name        String          @db.VarChar(80)
+  nameKm      String          @default("") @map("name_km") @db.VarChar(80)
+  priceDelta  Int             @default(0) @map("price_delta")
+  orderItem   OrderItem       @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  option      ModifierOption? @relation(fields: [optionId], references: [id], onDelete: SetNull)
+
+  @@index([orderItemId])
+  @@map("order_item_options")
+}
+
+/// One line of the order timeline. actorId null = the guest or the system.
+model OrderEvent {
+  id      String         @id @default(uuid())
+  orderId String         @map("order_id")
+  type    OrderEventType
+  actorId String?        @map("actor_id")
+  amount  Int?
+  note    String         @default("") @db.VarChar(300)
+  at      DateTime       @default(now())
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor   User?          @relation("OrderEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, at])
+  @@map("order_events")
+}
+
+/// One way of paying an order: a KHQR attempt (1, 2, 3 …) or cash at the counter.
+model Payment {
+  id              String               @id @default(uuid())
+  orderId         String               @map("order_id")
+  attempt         Int
+  /// Merchant reference; one per checkout attempt.
+  reference       String               @unique @db.VarChar(64)
+  method          PaymentMethod        @default(KHQR)
+  status          PaymentAttemptStatus @default(PENDING)
+  amount          Int
+  currency        Currency             @default(USD)
+  khqr            String               @default("")
+  khqrMd5         String               @default("") @map("khqr_md5") @db.VarChar(32)
+  expiresAt       DateTime?            @map("expires_at")
+  paidAt          DateTime?            @map("paid_at")
+  providerEventId String?              @map("provider_event_id")
+  bankRef         String?              @map("bank_ref")
+  /// Staff member who took cash or a counter KHQR.
+  collectedById   String?              @map("collected_by_id")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  order           Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  collectedBy     User?                @relation("PaymentCollectedBy", fields: [collectedById], references: [id], onDelete: SetNull)
+  refunds         Refund[]
+  events          PaymentEvent[]
+
+  @@unique([orderId, attempt])
+  @@index([status, expiresAt])
+  @@map("payments")
+}
+
+model Refund {
+  id          String   @id @default(uuid())
+  orderId     String   @map("order_id")
+  paymentId   String?  @map("payment_id")
+  amount      Int
+  reason      String   @default("") @db.VarChar(200)
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment     Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  createdBy   User?    @relation("RefundCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([createdAt])
+  @@map("refunds")
+}
+
+enum CallbackResult {
+  PROCESSED
+  DUPLICATE
+  REJECTED
+
+  @@map("callback_result")
+}
+
+/// Every KHQR payment callback the API received, accepted or not (Payments page).
+/// Exactly-once: a partial unique index (raw SQL in the migration) allows one
+/// PROCESSED row per (provider, event_id).
+model PaymentEvent {
+  id         String         @id @default(uuid())
+  /// null when the reference matched no payment.
+  paymentId  String?        @map("payment_id")
+  provider   String         @default("BAKONG_KHQR") @db.VarChar(30)
+  eventId    String         @map("event_id") @db.VarChar(100)
+  reference  String         @db.VarChar(64)
+  amount     Int
+  currency   String         @db.VarChar(3)
+  result     CallbackResult
+  /// BAD_SIGNATURE, UNKNOWN_REFERENCE, AMOUNT_MISMATCH, ORDER_ALREADY_PAID, PAYMENT_FAILED …
+  reason     String         @default("") @db.VarChar(40)
+  receivedAt DateTime       @default(now()) @map("received_at")
+  payment    Payment?       @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@index([receivedAt])
+  @@map("payment_events")
+}
+
+// ---------------------------------------------------------------------------
+// Step 5 — service calls, shift closes, printing, audit (design §3.5)
+// ---------------------------------------------------------------------------
+
+enum CallReason {
+  HELP
+  BILL
+  WATER
+
+  @@map("call_reason")
+}
+
+enum CallStatus {
+  OPEN
+  DONE
+
+  @@map("call_status")
+}
+
+/// A guest asks for staff from the table ("Call staff" in the guest app).
+model ServiceCall {
+  id          String       @id @default(uuid())
+  branchId    String       @map("branch_id")
+  tableId     String?      @map("table_id")
+  /// Snapshot of the table name.
+  tableName   String       @default("") @map("table_name")
+  reason      CallReason   @default(HELP)
+  status      CallStatus   @default(OPEN)
+  /// null with status DONE = the guest cancelled it.
+  handledById String?      @map("handled_by_id")
+  handledAt   DateTime?    @map("handled_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+  branch      Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  table       DiningTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  handledBy   User?        @relation("ServiceCallHandledBy", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([tableId, status, createdAt])
+  @@index([branchId, status])
+  @@map("service_calls")
+}
+
+/// Close day / shift (Z report): a frozen record. Later refunds never change it.
+model ShiftClose {
+  id             String   @id @default(uuid())
+  branchId       String   @map("branch_id")
+  /// "Z-A-0003": branch prefix + number; unique per branch.
+  closeNo        String   @map("close_no") @db.VarChar(20)
+  openedAt       DateTime @map("opened_at")
+  closedAt       DateTime @map("closed_at")
+  closedById     String?  @map("closed_by_id")
+  closedByName   String   @default("") @map("closed_by_name")
+  currency       Currency @default(USD)
+  openingCash    Int      @map("opening_cash")
+  /// Opening cash + cash sales − cash refunds.
+  expectedCash   Int      @map("expected_cash")
+  countedCash    Int      @map("counted_cash")
+  /// Counted − expected: + over, − short.
+  difference     Int
+  /// Notes counted per currency, e.g. { "USD": { "20": 3 }, "KHR": { "10000": 5 } }.
+  cashCount      Json     @map("cash_count")
+  countedUsd     Int      @map("counted_usd")
+  countedKhr     Int      @map("counted_khr")
+  exchangeRate   Int      @map("exchange_rate")
+  bankExpected   Int      @map("bank_expected")
+  bankReported   Int?     @map("bank_reported")
+  bankDifference Int?     @map("bank_difference")
+  paidOrders     Int      @map("paid_orders")
+  gross          Int
+  tax            Int
+  service        Int
+  cashSales      Int      @map("cash_sales")
+  khqrSales      Int      @map("khqr_sales")
+  refunds        Int
+  cashRefunds    Int      @map("cash_refunds")
+  net            Int
+  collected      Int
+  unpaidOrders   Int      @map("unpaid_orders")
+  unpaidTotal    Int      @map("unpaid_total")
+  note           String   @default("") @db.VarChar(300)
+  createdAt      DateTime @default(now()) @map("created_at")
+  branch         Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  closedBy       User?    @relation("ShiftClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+  orders         Order[]
+
+  @@unique([branchId, closeNo])
+  @@index([branchId, closedAt])
+  @@map("shift_closes")
+}
+
+enum TicketLanguage {
+  km
+  en
+  both
+
+  @@map("ticket_language")
+}
+
+/// Kitchen ticket and receipt printer settings of one branch. No row = defaults.
+model PrintSetting {
+  branchId              String         @id @map("branch_id")
+  /// Thermal roll width in mm: 58 or 80.
+  paperWidth            Int            @default(80) @map("paper_width")
+  autoPrint             Boolean        @default(true) @map("auto_print")
+  copies                Int            @default(1)
+  startPreparingOnPrint Boolean        @default(true) @map("start_preparing_on_print")
+  ticketLanguage        TicketLanguage @default(both) @map("ticket_language")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+  branch                Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@map("print_settings")
+}
+
+/// Who did what, where and when, for sensitive actions. Insert-only: the API
+/// never updates or deletes rows. Never holds secrets (passwords, tokens, keys).
+model AuditLog {
+  id        String   @id @default(uuid())
+  shopId    String   @map("shop_id")
+  /// null = shop-wide (staff accounts, menu publish).
+  branchId  String?  @map("branch_id")
+  actorId   String?  @map("actor_id")
+  /// Snapshot, so the entry still reads right after the account is deleted.
+  actorName String   @default("") @map("actor_name")
+  /// See src/modules/audit/audit-actions.ts, e.g. STAFF_CREATED, MENU_PUBLISH, SHIFT_CLOSED.
+  action    String   @db.VarChar(40)
+  /// What it was done to: "A-0042", "T5", an email …
+  target    String   @default("") @db.VarChar(120)
+  summary   String   @default("") @db.VarChar(300)
+  requestId String?  @map("request_id") @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at")
+  shop      Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  branch    Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  actor     User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([shopId, createdAt])
+  @@map("audit_logs")
 }

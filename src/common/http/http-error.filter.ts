@@ -16,6 +16,12 @@ type CustomBody = {
   code?: string;
   message?: string | string[];
   details?: unknown;
+  /**
+   * Problems meant for the user, e.g. which cart items are sold out at
+   * checkout. Unlike `details`, these are also sent in production, so only put
+   * safe, user-facing codes here (never stack traces or internal data).
+   */
+  issues?: unknown;
   error?: string;
   statusCode?: number;
 };
@@ -244,6 +250,7 @@ export class HttpErrorFilter implements ExceptionFilter {
         message,
         type: errorName,
         ...(details && !isProd ? { details } : {}),
+        ...(Array.isArray(body.issues) ? { issues: body.issues } : {}),
       },
       meta: {
         statusCode: status,

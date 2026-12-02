@@ -142,22 +142,31 @@ export class CategoriesService {
 
   async remove(id: string): Promise<{ id: string }> {
     await this.get(id);
-    try {
-      await this.prisma.category.delete({
-        where: { id },
-        select: { id: true },
+    const inUse = () =>
+      new ConflictException({
+        code: 'CATEGORY_IN_USE',
+        message:
+          'This category still has products. Move or delete them first, or hide the category.',
       });
+    const live = await this.prisma.product.count({
+      where: { categoryId: id, deletedAt: null },
+    });
+    if (live) throw inUse();
+    try {
+      // Products deleted earlier (soft-deleted) go with it. Later, rows that
+      // keep history (order items) will still block this (P2003).
+      await this.prisma.$transaction([
+        this.prisma.product.deleteMany({
+          where: { categoryId: id, deletedAt: { not: null } },
+        }),
+        this.prisma.category.delete({ where: { id }, select: { id: true } }),
+      ]);
     } catch (error) {
-      // Products will reference categories (ON DELETE RESTRICT).
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2003'
       ) {
-        throw new ConflictException({
-          code: 'CATEGORY_IN_USE',
-          message:
-            'This category still has products. Move or delete them first, or hide the category.',
-        });
+        throw inUse();
       }
       throw error;
     }

@@ -37,6 +37,7 @@ import type { AuthRequest } from 'src/common/types/auth-request.type';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
+import { SetUserBranchesDto } from './dto/set-user-branches.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { MAX_PHOTO_BYTES } from './user-photo';
 import { type Actor, UsersService } from './users.service';
@@ -74,7 +75,10 @@ export class UsersController {
   @ApiOperation({ summary: 'Get one user' })
   @ApiNotFoundResponse({ description: 'USER_NOT_FOUND' })
   async get(@Param('id', ParseUUIDPipe) id: string) {
-    return { success: true, data: await this.users.findSafeById(id) };
+    return {
+      success: true,
+      data: await this.users.withBranches(await this.users.findSafeById(id)),
+    };
   }
 
   @Post()
@@ -85,7 +89,9 @@ export class UsersController {
   async create(@Body() dto: CreateUserDto, @Req() req: AuthRequest) {
     return {
       success: true,
-      data: await this.users.createUser(dto, actorOf(req)),
+      data: await this.users.withBranches(
+        await this.users.createUser(dto, actorOf(req)),
+      ),
     };
   }
 
@@ -105,7 +111,33 @@ export class UsersController {
   ) {
     return {
       success: true,
-      data: await this.users.updateUser(id, dto, actorOf(req)),
+      data: await this.users.withBranches(
+        await this.users.updateUser(id, dto, actorOf(req)),
+      ),
+    };
+  }
+
+  @Put(':id/branches')
+  @RequirePermissions('user.edit')
+  @ApiOperation({
+    summary: 'Set the branches a manager or staff member works in',
+    description:
+      'Replaces the list. Admins work in every branch (branchIds is null for them) and cannot be set.',
+  })
+  @ApiOkResponse({ description: 'The user with the saved branchIds' })
+  @ApiBadRequestResponse({
+    description:
+      'BRANCH_NOT_FOUND (unknown or deleted branch), BRANCHES_NOT_NEEDED (admin), CANNOT_CHANGE_OWN_ACCESS',
+  })
+  @ApiNotFoundResponse({ description: 'USER_NOT_FOUND' })
+  async setBranches(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetUserBranchesDto,
+    @Req() req: AuthRequest,
+  ) {
+    return {
+      success: true,
+      data: await this.users.setBranches(id, dto.branchIds, actorOf(req)),
     };
   }
 
@@ -163,7 +195,9 @@ export class UsersController {
   ) {
     return {
       success: true,
-      data: await this.users.setPhoto(id, file, actorOf(req)),
+      data: await this.users.withBranches(
+        await this.users.setPhoto(id, file, actorOf(req)),
+      ),
     };
   }
 
@@ -176,7 +210,9 @@ export class UsersController {
   ) {
     return {
       success: true,
-      data: await this.users.removePhoto(id, actorOf(req)),
+      data: await this.users.withBranches(
+        await this.users.removePhoto(id, actorOf(req)),
+      ),
     };
   }
 

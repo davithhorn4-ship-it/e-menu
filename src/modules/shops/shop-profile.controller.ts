@@ -28,7 +28,7 @@ import { memoryStorage } from 'multer';
 import { RequirePermissions } from 'src/common/decorators/require-permissions.decorator';
 import { MAX_PHOTO_BYTES } from 'src/modules/users/user-photo';
 import { UpdateShopProfileDto } from './dto/update-shop-profile.dto';
-import { ShopProfileService } from './shop-profile.service';
+import { MAX_COVER_BYTES, ShopProfileService } from './shop-profile.service';
 
 @ApiTags('shop profile')
 @ApiBearerAuth('bearer')
@@ -97,5 +97,46 @@ export class ShopProfileController {
   @ApiOperation({ summary: 'Remove the shop logo' })
   async removeLogo() {
     return { success: true, data: await this.profile.removeLogo() };
+  }
+
+  @Put('cover')
+  @RequirePermissions('shop.edit')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_COVER_BYTES, files: 1, fields: 0, parts: 1 },
+    }),
+  )
+  @ApiOperation({
+    summary: 'Upload the guest menu cover photo',
+    description:
+      'multipart/form-data with one "file" field: JPEG, PNG or WebP, max 5 MB. ' +
+      'Shown wide at the top of the guest menu. Replaces the previous cover.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiOkResponse({ description: 'The shop profile with its new coverUrl' })
+  @ApiBadRequestResponse({ description: 'COVER_REQUIRED' })
+  @ApiPayloadTooLargeResponse({ description: 'COVER_TOO_LARGE (over 5 MB)' })
+  @ApiUnsupportedMediaTypeResponse({
+    description: 'COVER_TYPE_NOT_ALLOWED (not JPEG, PNG or WebP)',
+  })
+  async uploadCover(@UploadedFile() file: Express.Multer.File | undefined) {
+    return { success: true, data: await this.profile.setCover(file) };
+  }
+
+  @Delete('cover')
+  @RequirePermissions('shop.edit')
+  @ApiOperation({
+    summary: 'Remove the cover photo (back to the brand colour)',
+  })
+  async removeCover() {
+    return { success: true, data: await this.profile.removeCover() };
   }
 }
