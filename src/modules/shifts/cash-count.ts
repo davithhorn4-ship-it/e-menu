@@ -1,0 +1,62 @@
+import { Currency } from '@prisma/client';
+
+// Banknote counting for the cash drawer. A Cambodian drawer holds both
+// dollars and riel; the total is converted to the shop's base currency at the
+// shop's exchange rate. Same rules as the frontend's shift/core/cash.ts.
+
+/** Face values of the notes in a drawer (USD in dollars, KHR in riel). */
+export const DENOMINATIONS: Record<Currency, number[]> = {
+  USD: [100, 50, 20, 10, 5, 2, 1],
+  KHR: [100000, 50000, 20000, 10000, 5000, 2000, 1000, 500, 100],
+};
+
+/** How many of each note, keyed by face value as text ("100", "50000" …). */
+export type NoteCount = Record<string, number>;
+export type CashCount = { USD: NoteCount; KHR: NoteCount };
+
+const MAX_NOTES = 100_000;
+
+/** A whole, positive number of notes; anything else counts as none. */
+const cleanQty = (n: unknown): number => {
+  const v = Math.floor(Number(n));
+  return Number.isFinite(v) && v > 0 ? Math.min(v, MAX_NOTES) : 0;
+};
+
+/** Keeps only real notes with whole, positive counts. The browser's total is never used. */
+export function cleanCashCount(
+  count: Partial<Record<string, unknown>> | undefined,
+): CashCount {
+  const pick = (currency: Currency): NoteCount => {
+    const raw = (count?.[currency] ?? {}) as Record<string, unknown>;
+    const notes: NoteCount = {};
+    for (const face of DENOMINATIONS[currency]) {
+      const qty = cleanQty(raw[String(face)]);
+      if (qty > 0) notes[String(face)] = qty;
+    }
+    return notes;
+  };
+  return { USD: pick(Currency.USD), KHR: pick(Currency.KHR) };
+}
+
+/** Total of one currency in its minor units (USD cents, KHR riel). */
+export function noteTotal(count: NoteCount, currency: Currency): number {
+  const minorPerUnit = currency === Currency.USD ? 100 : 1;
+  return DENOMINATIONS[currency].reduce(
+    (sum, face) => sum + cleanQty(count[String(face)]) * face * minorPerUnit,
+    0,
+  );
+}
+
+/** Both currencies in the base currency's minor units. `rate` = riel per 1 USD. */
+export function cashCountInBase(
+  count: CashCount,
+  base: Currency,
+  rate: number,
+): number {
+  const usdCents = noteTotal(count.USD, Currency.USD);
+  const riel = noteTotal(count.KHR, Currency.KHR);
+  const safeRate = rate > 0 ? rate : 4000;
+  return base === Currency.USD
+    ? usdCents + Math.round((riel / safeRate) * 100)
+    : riel + Math.round((usdCents / 100) * safeRate);
+}

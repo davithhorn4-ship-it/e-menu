@@ -148,7 +148,10 @@ export class AuthController {
     const uid = req.user?.userId;
     if (!uid) throw AuthErrors.accessTokenRequired();
 
-    const user = await this.users.findSafeById(uid);
+    // branchIds: null = every branch (admins); otherwise the branches they work in.
+    const user = await this.users.withBranches(
+      await this.users.findSafeById(uid),
+    );
     return { success: true, data: { user } };
   }
 

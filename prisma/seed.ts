@@ -8,6 +8,7 @@ import {
   DEFAULT_ROLE_PERMISSIONS,
   PERMISSION_CATALOG,
 } from '../src/modules/permissions/permission-catalog';
+import { seedDemo } from './seed-demo';
 
 /**
  * Minimal seed: the permission catalog, the default role grants and one
@@ -46,6 +47,15 @@ async function seedPermissions() {
   });
 }
 
+/** Same argon2id settings as the API. */
+const hashPassword = (password: string) =>
+  argon2.hash(password, {
+    type: argon2.argon2id,
+    memoryCost: 2 ** 16,
+    timeCost: 3,
+    parallelism: 1,
+  });
+
 async function seedAdmin() {
   const email = required('SEED_ADMIN_EMAIL').toLowerCase();
   const password = required('SEED_ADMIN_PASSWORD');
@@ -68,20 +78,39 @@ async function seedAdmin() {
       fullName,
       email,
       role: Role.ADMIN,
-      passwordHash: await argon2.hash(password, {
-        type: argon2.argon2id,
-        memoryCost: 2 ** 16,
-        timeCost: 3,
-        parallelism: 1,
-      }),
+      passwordHash: await hashPassword(password),
     },
   });
   console.log(`Admin ${email} created.`);
 }
 
+/**
+ * The restaurant business (single-shop mode, see ShopContextService).
+ * Created once; an existing shop is left unchanged.
+ */
+async function seedShop() {
+  const existing = await prisma.shop.findFirst({
+    select: { id: true, name: true },
+  });
+  if (existing) {
+    console.log(`Shop "${existing.name}" already exists; left unchanged.`);
+    return;
+  }
+  const name = process.env.SEED_SHOP_NAME?.trim() || 'My Restaurant';
+  await prisma.shop.create({
+    data: { name, nameKm: process.env.SEED_SHOP_NAME_KM?.trim() || '' },
+  });
+  console.log(`Shop "${name}" created.`);
+}
+
 async function main() {
   await seedPermissions();
   await seedAdmin();
+  await seedShop();
+  // Local demo only: branches, one account per role, a menu and tables.
+  if (process.env.SEED_DEMO?.trim().toLowerCase() === 'true') {
+    await seedDemo(prisma, hashPassword);
+  }
 }
 
 main()

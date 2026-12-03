@@ -15,6 +15,19 @@ import { RolesGuard } from './common/guard/roles.guard';
 import { HealthController } from './common/http/health.controller';
 import { PathMetaInterceptor } from './common/http/path-meta.interceptor';
 import { AuthModule } from './modules/auth/auth.module';
+import { CategoriesModule } from './modules/menu/categories/categories.module';
+import { ModifierGroupsModule } from './modules/menu/modifier-groups/modifier-groups.module';
+import { ProductsModule } from './modules/menu/products/products.module';
+import { MenuVersionsModule } from './modules/menu/versions/menu-versions.module';
+import { TablesModule } from './modules/tables/tables.module';
+import { LiveModule } from './common/live/live-events';
+import { AuditModule } from './modules/audit/audit.module';
+import { OrdersModule } from './modules/orders/orders.module';
+import { PrintSettingsModule } from './modules/print-settings/print-settings.module';
+import { ServiceCallsModule } from './modules/service-calls/service-calls.module';
+import { ShiftsModule } from './modules/shifts/shifts.module';
+import { ShopsModule } from './modules/shops/shops.module';
+import { BranchesModule } from './modules/branches/branches.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { AppSettingsModule } from './modules/settings/app-settings.module';
 import { UsersModule } from './modules/users/users.module';
@@ -125,6 +138,19 @@ const envFilePaths = [
     AuthModule,
     PermissionsModule,
     AppSettingsModule,
+    ShopsModule,
+    BranchesModule,
+    CategoriesModule,
+    ModifierGroupsModule,
+    ProductsModule,
+    MenuVersionsModule,
+    TablesModule,
+    LiveModule,
+    AuditModule,
+    OrdersModule,
+    ServiceCallsModule,
+    ShiftsModule,
+    PrintSettingsModule,
   ],
 
   controllers: [HealthController],

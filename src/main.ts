@@ -43,6 +43,8 @@ import type { NextFunction, Request, Response } from 'express';
 /** Routes that may receive multipart/form-data (file uploads). */
 const MULTIPART_ROUTES: Array<{ method: string; path: RegExp }> = [
   { method: 'PUT', path: /^\/users\/[0-9a-f-]{36}\/photo\/?$/i },
+  { method: 'PUT', path: /^\/shop\/profile\/(logo|cover)\/?$/i },
+  { method: 'PUT', path: /^\/menu\/products\/[0-9a-f-]{36}\/image\/?$/i },
 ];
 
 async function bootstrap() {
@@ -232,7 +234,16 @@ async function bootstrap() {
 
   // ---- Security middleware ----
   app.use(hpp());
-  app.use(compression({ threshold: '1kb' }));
+  app.use(
+    compression({
+      threshold: '1kb',
+      // Never compress live event streams (SSE): compression would hold the
+      // events back until the buffer fills, so pushes would arrive late.
+      filter: (req, res) =>
+        !String(req.headers.accept ?? '').includes('text/event-stream') &&
+        compression.filter(req, res),
+    }),
+  );
   app.use(cookieParser());
 
   // ---- Attach req.user if a valid token is sent ----
