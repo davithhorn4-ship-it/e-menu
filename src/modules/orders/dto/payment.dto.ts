@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -58,6 +59,57 @@ export class CollectPaymentDto {
   })
   @IsIn(Object.values(PaymentMethod))
   method!: PaymentMethod;
+
+  @ApiPropertyOptional({
+    description:
+      'Cash only: US cents that stayed in the drawer (received − change given in dollars). Negative when more dollars went out as change than came in. With cashKhr it must add up to the amount due at the shop rate (±100 ៛).',
+    example: 1000,
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(-10_000_000_000)
+  @Max(10_000_000_000)
+  cashUsd?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Cash only: riel that stayed in the drawer (received − change given in riel). Leave both out when the split is not known.',
+    example: 20500,
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(-10_000_000_000)
+  @Max(10_000_000_000)
+  cashKhr?: number;
+}
+
+/** The dollars and riel kept for a cash payment (both optional). */
+export class CashSplitDto {
+  @ApiPropertyOptional({
+    description:
+      'Cash only: US cents that stayed in the drawer (received − change given in dollars). Negative when more dollars went out as change than came in. With cashKhr it must add up to the amount due at the shop rate (±100 ៛).',
+    example: 1000,
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(-10_000_000_000)
+  @Max(10_000_000_000)
+  cashUsd?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Cash only: riel that stayed in the drawer (received − change given in riel). Leave both out when the split is not known.',
+    example: 20500,
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(-10_000_000_000)
+  @Max(10_000_000_000)
+  cashKhr?: number;
 }
 
 export class DemoPayDto {

@@ -1,6 +1,12 @@
 /* eslint-disable */
-import { cashCountInBase, cleanCashCount, noteTotal } from './cash-count';
-import { summarizeShift } from './shift-summary';
+import {
+  cashCountInBase,
+  cleanCashCount,
+  movementTotals,
+  noteTotal,
+  totalsInBase,
+} from './cash-count';
+import { shiftWindowStart, summarizeShift } from './shift-summary';
 
 describe('summarizeShift', () => {
   it('splits cash and KHQR and takes refunds off net and collected', () => {
@@ -36,6 +42,8 @@ describe('summarizeShift', () => {
       tax: 150,
       service: 0,
       cashSales: 1100,
+      cashSalesUsd: 1100,
+      cashSalesKhr: 0,
       khqrSales: 550,
       refunds: 250,
       cashRefunds: 200,
@@ -85,4 +93,66 @@ describe('cash count', () => {
       ),
     ).toBe(5100);
   });
+
+  it('converts typed dollar and riel totals the same way as notes', () => {
+    // $12.50 and 8,000 ៛ at 4,000 ៛ = $1 → $14.50
+    expect(totalsInBase(1250, 8000, 'USD' as any, 4000)).toBe(1450);
+    // In a riel shop: $1.25 at 4,100 → 5,125 ៛, plus 500 ៛
+    expect(totalsInBase(125, 500, 'KHR' as any, 4100)).toBe(5625);
+  });
 });
+
+describe('movementTotals', () => {
+  it('sums cash in and cash out apart', () => {
+    expect(
+      movementTotals([
+        { kind: 'IN', amount: 2000 },
+        { kind: 'OUT', amount: 500 },
+        { kind: 'OUT', amount: 250 },
+      ]),
+    ).toEqual({ cashIn: 2000, cashOut: 750 });
+    expect(movementTotals([])).toEqual({ cashIn: 0, cashOut: 0 });
+  });
+});
+
+describe('summarizeShift cash by currency', () => {
+  const base = { subtotal: 0, tax: 0, service: 0 };
+  it('uses the recorded dollars and riel, else the order currency', () => {
+    const s = summarizeShift(
+      [
+        { ...base, id: 'a', total: 2200, method: 'CASH', currency: 'USD', cashUsd: 1000, cashKhr: 49200 },
+        { ...base, id: 'b', total: 500, method: 'CASH', currency: 'USD' },
+        { ...base, id: 'c', total: 800, method: 'KHQR', currency: 'USD' },
+      ],
+      [],
+      [],
+    );
+    expect(s.cashSales).toBe(2700);
+    expect(s.cashSalesUsd).toBe(1500);
+    expect(s.cashSalesKhr).toBe(49200);
+  });
+});
+
+describe('shiftWindowStart', () => {
+  const now = new Date(2026, 11, 9, 9, 30);
+  const midnight = (d: Date) => {
+    const m = new Date(d);
+    m.setHours(0, 0, 0, 0);
+    return m;
+  };
+
+  it('starts at the last close', () => {
+    const closed = new Date(2026, 11, 8, 22, 0);
+    expect(shiftWindowStart(closed, new Date(2026, 11, 9, 7, 0), now)).toBe(closed);
+  });
+
+  it('keeps a shift left open overnight: the day its drawer opened', () => {
+    const opened = new Date(2026, 11, 8, 15, 38);
+    expect(shiftWindowStart(null, opened, now)).toEqual(midnight(opened));
+  });
+
+  it('starts today when nothing was opened or closed', () => {
+    expect(shiftWindowStart(null, null, now)).toEqual(midnight(now));
+  });
+});
+

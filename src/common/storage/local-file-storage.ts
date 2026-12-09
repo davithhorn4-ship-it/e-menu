@@ -1,7 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, normalize, resolve, sep } from 'node:path';
 
 /** URL prefix under which main.ts serves UPLOAD_DIR. */
@@ -20,7 +25,7 @@ export const uploadRoot = (dir: string | undefined) => {
  * store (S3, R2…) later without touching the callers.
  */
 @Injectable()
-export class LocalFileStorage {
+export class LocalFileStorage implements OnModuleInit {
   private readonly logger = new Logger(LocalFileStorage.name);
   private readonly root: string;
 
@@ -28,7 +33,26 @@ export class LocalFileStorage {
     this.root = uploadRoot(config.get<string>('UPLOAD_DIR'));
   }
 
-  /** Saves the bytes; returns the public URL path. */
+  /**
+   * Startup check: says in the log right away when the upload folder cannot be
+   * written (missing volume, wrong owner), instead of failing on the first upload.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      await mkdir(this.root, { recursive: true });
+      await access(this.root, constants.W_OK);
+    } catch (error) {
+      this.logger.error(
+        `UPLOAD_DIR ${this.root} is not writable: ${String(error)}. Photo and logo uploads will fail until it is (create it and give the app user write access).`,
+      );
+    }
+  }
+
+  /**
+   * Saves the bytes; returns the public URL path. A disk problem (folder not
+   * writable, disk full) is logged with its cause and answered with 503
+   * UPLOAD_STORAGE_FAILED, not a bare 500.
+   */
   async save(
     folder: 'users' | 'shops' | 'products',
     bytes: Buffer,
@@ -36,8 +60,17 @@ export class LocalFileStorage {
   ): Promise<string> {
     const name = `${randomUUID()}.${ext}`;
     const dir = join(this.root, folder);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, name), bytes, { flag: 'wx' });
+    try {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, name), bytes, { flag: 'wx' });
+    } catch (error) {
+      this.logger.error(`Could not save an upload in ${dir}: ${String(error)}`);
+      throw new ServiceUnavailableException({
+        code: 'UPLOAD_STORAGE_FAILED',
+        message:
+          'The server could not save the file. Check that UPLOAD_DIR exists and the app can write to it.',
+      });
+    }
     return `${UPLOADS_URL_PREFIX}${folder}/${name}`;
   }
 

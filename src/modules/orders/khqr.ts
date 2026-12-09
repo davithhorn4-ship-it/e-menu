@@ -25,6 +25,21 @@ export type KhqrAccount = {
   merchantCity: string;
 };
 
+/** The shop's KHQR account from the environment (KHQR_* settings). */
+export const khqrAccountFrom = (config: {
+  get<T = string>(key: string): T | undefined;
+}): KhqrAccount => ({
+  accountType:
+    config.get<string>('KHQR_ACCOUNT_TYPE') === 'MERCHANT'
+      ? 'MERCHANT'
+      : 'INDIVIDUAL',
+  bakongAccountId: config.get<string>('KHQR_ACCOUNT_ID') ?? 'b_restaurant@aclb',
+  merchantId: config.get<string>('KHQR_MERCHANT_ID') || undefined,
+  acquiringBank: config.get<string>('KHQR_ACQUIRING_BANK') || undefined,
+  merchantName: config.get<string>('KHQR_MERCHANT_NAME') ?? 'B E-MENU',
+  merchantCity: config.get<string>('KHQR_MERCHANT_CITY') ?? 'Phnom Penh',
+});
+
 export type KhqrInput = KhqrAccount & {
   currency: KhqrCurrency;
   /** Minor units (US cents or riel). */

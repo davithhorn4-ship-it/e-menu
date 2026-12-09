@@ -20,6 +20,23 @@ export class AuthUserDto {
   @ApiProperty({ enum: Role, example: Role.MANAGER })
   role!: Role;
 
+  @ApiProperty({
+    nullable: true,
+    example: {
+      id: 'uuid',
+      name: 'Morning',
+      startTime: '07:00',
+      endTime: '15:00',
+    },
+    description: 'The work shift the person is on (owner-defined)',
+  })
+  staffShift!: {
+    id: string;
+    name: string;
+    startTime: string;
+    endTime: string;
+  } | null;
+
   @ApiProperty({ example: true })
   isActive!: boolean;
 

@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { crc16, generateKhqr } from './khqr';
 import { computeTotals, priceLines } from './pricing';
 
