@@ -38,4 +38,10 @@ describe('ListUsersQueryDto', () => {
     expect(dto.page).toBe(1);
     expect(dto.limit).toBe(20);
   });
+
+  it('accepts a work shift id and rejects a non-uuid', async () => {
+    const id = '4008c816-1141-4d02-8c3a-53a811f12d2e';
+    expect((await parse({ staffShiftId: id })).staffShiftId).toBe(id);
+    await expect(parse({ staffShiftId: 'NIGHT' })).rejects.toBeDefined();
+  });
 });

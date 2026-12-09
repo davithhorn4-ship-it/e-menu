@@ -30,6 +30,18 @@ describe('LocalFileStorage', () => {
     );
   });
 
+  it('answers UPLOAD_STORAGE_FAILED when the folder cannot be written', async () => {
+    // A file where the folder should be: mkdir fails the way a read-only or
+    // missing volume does on a server.
+    writeFileSync(join(dir, 'shops'), 'not a folder');
+    await expect(
+      storage.save('shops', Buffer.from('abc'), 'png'),
+    ).rejects.toMatchObject({
+      status: 503,
+      response: { code: 'UPLOAD_STORAGE_FAILED' },
+    });
+  });
+
   it('removes its own files and ignores the rest', async () => {
     const url = await storage.save('users', Buffer.from('abc'), 'png');
     await storage.remove(url);

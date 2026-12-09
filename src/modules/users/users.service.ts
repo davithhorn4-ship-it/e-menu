@@ -18,6 +18,7 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { StaffShiftsService } from './staff-shifts.service';
 import { detectPhotoType, MAX_PHOTO_BYTES } from './user-photo';
 import { canManageUserRole } from './user-roles';
 
@@ -35,6 +36,9 @@ export const SAFE_USER_SELECT = {
   latitude: true,
   longitude: true,
   role: true,
+  staffShift: {
+    select: { id: true, name: true, startTime: true, endTime: true },
+  },
   isActive: true,
   lastLoginAt: true,
   createdAt: true,
@@ -55,6 +59,7 @@ export class UsersService {
     private readonly storage: LocalFileStorage,
     private readonly branchAccess: BranchAccessService,
     private readonly audit: AuditService,
+    private readonly staffShifts: StaffShiftsService,
   ) {}
 
   /** Adds branchIds (the branches the person works in) to a user. */
@@ -114,6 +119,7 @@ export class UsersService {
     const where: Prisma.UserWhereInput = {
       ...(query.role ? { role: query.role } : {}),
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
+      ...(query.staffShiftId ? { staffShiftId: query.staffShiftId } : {}),
       ...(search
         ? {
             OR: [
@@ -150,6 +156,7 @@ export class UsersService {
   async createUser(dto: CreateUserDto, actor: Actor) {
     const role = dto.role ?? Role.STAFF;
     this.assertCanManage(actor, role);
+    if (dto.staffShiftId) await this.staffShifts.assertExists(dto.staffShiftId);
 
     try {
       const user = await this.prisma.user.create({
@@ -162,6 +169,7 @@ export class UsersService {
           ...this.positionData(dto),
           passwordHash: await hashPassword(dto.password),
           role,
+          staffShiftId: dto.staffShiftId ?? null,
           isActive: dto.isActive ?? true,
         },
         select: SAFE_USER_SELECT,
@@ -190,6 +198,7 @@ export class UsersService {
     }
     if (!isSelf) this.assertCanManage(actor, target.role);
     if (dto.role !== undefined) this.assertCanManage(actor, dto.role);
+    if (dto.staffShiftId) await this.staffShifts.assertExists(dto.staffShiftId);
 
     const data: Prisma.UserUpdateInput = {
       ...(dto.fullName !== undefined ? { fullName: dto.fullName.trim() } : {}),
@@ -207,6 +216,13 @@ export class UsersService {
         : {}),
       ...this.positionData(dto),
       ...(dto.role !== undefined ? { role: dto.role } : {}),
+      ...(dto.staffShiftId !== undefined
+        ? {
+            staffShift: dto.staffShiftId
+              ? { connect: { id: dto.staffShiftId } }
+              : { disconnect: true },
+          }
+        : {}),
       ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
     };
 

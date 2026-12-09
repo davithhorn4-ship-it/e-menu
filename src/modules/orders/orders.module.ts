@@ -11,11 +11,24 @@ import { PaymentsController } from './payments.controller';
 import { BakongClient } from './bakong.client';
 import { PaymentsService } from './payments.service';
 import { PublicOrdersController } from './public-orders.controller';
+import { TableBillsController } from './table-bills.controller';
+import { TableBillsService } from './table-bills.service';
 
 @Module({
   imports: [ShopsModule, BranchesModule, TablesModule, AuditModule],
-  providers: [OrdersService, CheckoutService, PaymentsService, BakongClient],
-  controllers: [OrdersController, PublicOrdersController, PaymentsController],
+  providers: [
+    OrdersService,
+    CheckoutService,
+    PaymentsService,
+    TableBillsService,
+    BakongClient,
+  ],
+  controllers: [
+    OrdersController,
+    PublicOrdersController,
+    PaymentsController,
+    TableBillsController,
+  ],
   exports: [OrdersService],
 })
 export class OrdersModule {}

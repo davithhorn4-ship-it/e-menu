@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { AuditService } from './audit.service';
 
 describe('AuditService', () => {

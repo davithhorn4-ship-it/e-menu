@@ -37,8 +37,11 @@ describe('PaymentsService callbacks', () => {
       payment: { update: jest.fn() },
       orderEvent: { createMany: jest.fn() },
       paymentEvent: { create: jest.fn() },
+      tableBill: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     prisma = {
+      shiftClose: { findFirst: jest.fn().mockResolvedValue(null) },
+      shiftStart: { findFirst: jest.fn().mockResolvedValue({ id: 's-1' }) },
       payment: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'p-1',
@@ -63,6 +66,10 @@ describe('PaymentsService callbacks', () => {
       { record: jest.fn() } as any,
       { emit: jest.fn() } as any,
       config as any,
+      {
+        processProviderEvent: jest.fn().mockResolvedValue(null),
+        expireStale: jest.fn(),
+      } as any,
     );
   });
 
@@ -149,6 +156,8 @@ describe('PaymentsService Bakong check', () => {
 
   beforeEach(() => {
     prisma = {
+      shiftClose: { findFirst: jest.fn().mockResolvedValue(null) },
+      shiftStart: { findFirst: jest.fn().mockResolvedValue({ id: 's-1' }) },
       payment: {
         // The Bakong query (khqrMd5 set) finds the pending QR; nothing is stale to expire.
         findMany: jest.fn(async (args: any) => (args.where.khqrMd5 ? [pending] : [])),
@@ -160,7 +169,7 @@ describe('PaymentsService Bakong check', () => {
         hash: 'h'.repeat(64), fromAccountId: 'guest@aba', toAccountId: 'b_restaurant@aclb', currency: 'USD', amountMinor: 1250,
       }),
     };
-    service = new PaymentsService(prisma, {} as any, { record: jest.fn() } as any, { emit: jest.fn() } as any, { get: () => undefined } as any, bakong);
+    service = new PaymentsService(prisma, {} as any, { record: jest.fn() } as any, { emit: jest.fn() } as any, { get: () => undefined } as any, { processProviderEvent: jest.fn().mockResolvedValue(null), expireStale: jest.fn() } as any, bakong);
     jest.spyOn(service, 'processProviderEvent').mockResolvedValue('PROCESSED' as any);
   });
 

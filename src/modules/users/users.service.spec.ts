@@ -80,7 +80,9 @@ describe('UsersService', () => {
       ),
       setBranches: jest.fn((_u: any, ids: string[]) => Promise.resolve(ids)),
     };
-    service = new UsersService(prisma, storage as any, branchAccess, { record: jest.fn() } as any);
+    service = new UsersService(prisma, storage as any, branchAccess, { record: jest.fn() } as any, {
+      assertExists: jest.fn().mockResolvedValue(undefined),
+    } as any);
   });
 
   let branchAccess: any;

@@ -1,4 +1,4 @@
-import { PaymentMethod } from '@prisma/client';
+import { Currency, PaymentMethod } from '@prisma/client';
 
 // What money came in during a shift. Same definitions as the frontend's
 // summarizeShift (helpers/utils/metrics.ts):
@@ -14,6 +14,11 @@ export type PaidOrder = {
   service: number;
   total: number;
   method: PaymentMethod;
+  /** The order's currency (the shop's base currency). */
+  currency?: Currency;
+  /** Cash only: dollars (cents) and riel kept, when staff recorded them. */
+  cashUsd?: number | null;
+  cashKhr?: number | null;
 };
 
 /** A refund given during the shift, and how its order had been paid. */
@@ -29,6 +34,9 @@ export type ShiftSummary = {
   tax: number;
   service: number;
   cashSales: number;
+  /** Cash sales by currency in the drawer: US cents and riel. Unrecorded cash counts in the order currency. */
+  cashSalesUsd: number;
+  cashSalesKhr: number;
   khqrSales: number;
   refunds: number;
   cashRefunds: number;
@@ -55,6 +63,14 @@ export function summarizeShift(
     (o) => o.total,
   );
   const refunded = sum(refunds, (r) => r.amount);
+  // Dollars and riel actually kept; a cash payment without them is all in its own currency.
+  const recorded = (o: PaidOrder) => o.cashUsd != null || o.cashKhr != null;
+  const cashSalesUsd = sum(paid.filter(isCash), (o) =>
+    recorded(o) ? (o.cashUsd ?? 0) : o.currency === 'KHR' ? 0 : o.total,
+  );
+  const cashSalesKhr = sum(paid.filter(isCash), (o) =>
+    recorded(o) ? (o.cashKhr ?? 0) : o.currency === 'KHR' ? o.total : 0,
+  );
   return {
     orderIds: paid.map((o) => o.id),
     paidOrders: paid.length,
@@ -62,6 +78,8 @@ export function summarizeShift(
     tax: sum(paid, (o) => o.tax),
     service: sum(paid, (o) => o.service),
     cashSales,
+    cashSalesUsd,
+    cashSalesKhr,
     khqrSales,
     refunds: refunded,
     cashRefunds: sum(refunds.filter(isCash), (r) => r.amount),
@@ -70,4 +88,22 @@ export function summarizeShift(
     unpaidOrders: unpaid.length,
     unpaidTotal: sum(unpaid, (o) => o.total),
   };
+}
+
+/**
+ * Where the open shift's money starts counting: the last close; with no close yet, the start of the
+ * day the drawer was opened (so a shift left open overnight keeps its earlier sales); with neither,
+ * the start of today.
+ */
+export function shiftWindowStart(
+  lastClosedAt: Date | null | undefined,
+  drawerOpenedAt: Date | null | undefined,
+  now: Date = new Date(),
+): Date {
+  if (lastClosedAt) return lastClosedAt;
+  const from = new Date(
+    drawerOpenedAt && drawerOpenedAt < now ? drawerOpenedAt : now,
+  );
+  from.setHours(0, 0, 0, 0);
+  return from;
 }

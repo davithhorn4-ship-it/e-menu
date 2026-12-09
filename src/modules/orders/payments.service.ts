@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import {
   ConflictException,
@@ -30,7 +30,19 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { BakongClient } from './bakong.client';
 import type { ProviderEventDto } from './dto/payment.dto';
-import { generateKhqr, type KhqrAccount } from './khqr';
+import { generateKhqr, khqrAccountFrom, type KhqrAccount } from './khqr';
+import {
+  awaitingMoney,
+  cancelPendingBillsFor,
+  checkCashSplit,
+  newReference,
+  PAID_STATUSES,
+  PAYMENT_TTL_MINUTES,
+} from './payment-rules';
+import { TableBillsService } from './table-bills.service';
+import { assertShiftStarted } from '../shifts/shift-gate';
+
+export { awaitingMoney, newReference, PAYMENT_TTL_MINUTES };
 import {
   ORDER_SELECT,
   orderNotFound,
@@ -39,19 +51,11 @@ import {
   type OrderView,
 } from './order-view';
 
-/** Minutes a KHQR stays valid before the guest must start a new payment. */
-export const PAYMENT_TTL_MINUTES = 10;
-
 /** Bakong check: at most every 4 s per payment, a few payments per read. */
 const BAKONG_MIN_INTERVAL_MS = 4000;
 const BAKONG_MAX_PER_READ = 5;
 const BAKONG_GRACE_MS = 60_000;
 
-const PAID_STATUSES: PaymentStatus[] = [
-  PaymentStatus.PAID,
-  PaymentStatus.PART_REFUNDED,
-  PaymentStatus.REFUNDED,
-];
 const MAX_CALLBACKS = 500;
 
 type Tx = Prisma.TransactionClient;
@@ -68,21 +72,6 @@ type OrderMoney = {
   currency: 'USD' | 'KHR';
   tableName: string;
 };
-
-/** A pay-later order whose money staff still have to take. */
-export const awaitingMoney = (o: {
-  payMode: PayMode;
-  paymentStatus: PaymentStatus;
-}) =>
-  o.paymentStatus === PaymentStatus.UNPAID ||
-  (o.payMode === PayMode.LATER &&
-    (
-      [
-        PaymentStatus.PENDING,
-        PaymentStatus.FAILED,
-        PaymentStatus.EXPIRED,
-      ] as PaymentStatus[]
-    ).includes(o.paymentStatus));
 
 /** Text the provider signs (HMAC-SHA256, hex) for a callback. */
 export const callbackSigningText = (e: ProviderEvent) =>
@@ -110,20 +99,10 @@ export class PaymentsService {
     private readonly audit: AuditService,
     private readonly live: LiveEvents,
     config: ConfigService,
+    private readonly tableBills: TableBillsService,
     @Optional() private readonly bakong?: BakongClient,
   ) {
-    this.account = {
-      accountType:
-        config.get('KHQR_ACCOUNT_TYPE') === 'MERCHANT'
-          ? 'MERCHANT'
-          : 'INDIVIDUAL',
-      bakongAccountId:
-        config.get<string>('KHQR_ACCOUNT_ID') ?? 'b_restaurant@aclb',
-      merchantId: config.get<string>('KHQR_MERCHANT_ID') || undefined,
-      acquiringBank: config.get<string>('KHQR_ACQUIRING_BANK') || undefined,
-      merchantName: config.get<string>('KHQR_MERCHANT_NAME') ?? 'B E-MENU',
-      merchantCity: config.get<string>('KHQR_MERCHANT_CITY') ?? 'Phnom Penh',
-    };
+    this.account = khqrAccountFrom(config);
     this.webhookSecret = config.get<string>('KHQR_WEBHOOK_SECRET') ?? '';
     this.demoPayOn = config.get<string>('KHQR_DEMO_PAY') === 'true';
   }
@@ -185,6 +164,7 @@ export class PaymentsService {
   ): Promise<void> {
     // A QR paid just before its time ran out must count as paid, so ask first.
     await this.confirmWithBakong(orderWhere);
+    await this.tableBills.expireStale();
     const stale = await this.prisma.payment.findMany({
       where: {
         status: PaymentAttemptStatus.PENDING,
@@ -456,6 +436,9 @@ export class PaymentsService {
       },
     });
     if (!payment) {
+      // One KHQR for a whole table has its own reference.
+      const billResult = await this.tableBills.processProviderEvent(event);
+      if (billResult) return billResult;
       return this.logEvent(
         null,
         event,
@@ -551,6 +534,8 @@ export class PaymentsService {
             providerEventId: event.eventId,
           },
         });
+        // Paid on its own: a table bill still waiting must not take the money again.
+        await cancelPendingBillsFor(tx, [order.id]);
         await tx.orderEvent.createMany({
           data: [
             {
@@ -630,6 +615,7 @@ export class PaymentsService {
     orderId: string,
     method: PaymentMethod,
     actor: BranchActor,
+    cash: { cashUsd?: number; cashKhr?: number } = {},
   ): Promise<OrderView> {
     const order = await this.findForStaff(orderId, actor);
     if (!awaitingMoney(order)) {
@@ -638,6 +624,18 @@ export class PaymentsService {
         message: 'This order is not waiting for money.',
       });
     }
+    await assertShiftStarted(this.prisma, order.branchId);
+    // Cash: the dollars and riel kept, checked against the bill at the shop rate.
+    const split =
+      method === PaymentMethod.CASH &&
+      (cash.cashUsd !== undefined || cash.cashKhr !== undefined)
+        ? checkCashSplit(
+            order.total,
+            cash,
+            order.currency,
+            await this.rateOf(order.branchId),
+          )
+        : null;
     await this.prisma.$transaction(async (tx) => {
       const at = new Date();
       const { count } = await tx.order.updateMany({
@@ -660,6 +658,7 @@ export class PaymentsService {
         where: { orderId: order.id, status: PaymentAttemptStatus.PENDING },
         data: { status: PaymentAttemptStatus.CANCELLED },
       });
+      await cancelPendingBillsFor(tx, [order.id]);
       const last = await tx.payment.findFirst({
         where: { orderId: order.id },
         orderBy: { attempt: 'desc' },
@@ -678,6 +677,7 @@ export class PaymentsService {
           currency: order.currency,
           paidAt: at,
           collectedById: actor.userId,
+          ...(split ?? {}),
         },
       });
       await tx.orderEvent.create({
@@ -702,6 +702,15 @@ export class PaymentsService {
     return toOrderView(await this.findForStaff(orderId, actor));
   }
 
+  /** Riel per dollar of the branch's shop. */
+  private async rateOf(branchId: string): Promise<number> {
+    const branch = await this.prisma.branch.findUniqueOrThrow({
+      where: { id: branchId },
+      select: { shop: { select: { exchangeRate: true } } },
+    });
+    return branch.shop.exchangeRate;
+  }
+
   /**
    * Counter popup: a KHQR for a pay-later order. A KHQR that is still valid
    * is reused. The order turns PAID only from the verified callback.
@@ -710,6 +719,7 @@ export class PaymentsService {
     await this.expireStalePayments({ id: orderId });
     const order = await this.findForStaff(orderId, actor);
     if (!awaitingMoney(order)) return toOrderView(order);
+    await assertShiftStarted(this.prisma, order.branchId);
     const live = order.payments[0];
     const stillValid =
       order.paymentStatus === PaymentStatus.PENDING &&
@@ -821,5 +831,3 @@ export class PaymentsService {
 }
 
 /** A merchant reference: prefix + time + random, unique per attempt (max 25 chars for KHQR). */
-export const newReference = (prefix: 'ORD' | 'CASH' | 'KHQR') =>
-  `${prefix}${Date.now().toString(36).toUpperCase()}${randomBytes(3).toString('hex').toUpperCase()}`;

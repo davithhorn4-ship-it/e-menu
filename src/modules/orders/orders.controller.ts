@@ -147,7 +147,10 @@ export class OrdersController {
   ) {
     return {
       success: true,
-      data: await this.payments.collect(id, dto.method, actorOf(req)),
+      data: await this.payments.collect(id, dto.method, actorOf(req), {
+        cashUsd: dto.cashUsd,
+        cashKhr: dto.cashKhr,
+      }),
     };
   }
 

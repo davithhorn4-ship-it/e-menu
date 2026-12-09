@@ -43,6 +43,29 @@ export class CloseShiftDto {
   cashCount!: Record<string, unknown>;
 
   @ApiPropertyOptional({
+    example: 12550,
+    description:
+      'Dollars in the drawer typed as one amount, in cents. When countedUsd or countedKhr is sent, these totals are used instead of the note counts.',
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_AMOUNT)
+  countedUsd?: number;
+
+  @ApiPropertyOptional({
+    example: 84000,
+    description: 'Riel in the drawer typed as one amount. See countedUsd.',
+  })
+  @IsOptional()
+  @Raw()
+  @IsInt()
+  @Min(0)
+  @Max(MAX_AMOUNT)
+  countedKhr?: number;
+
+  @ApiPropertyOptional({
     nullable: true,
     example: 1250,
     description:

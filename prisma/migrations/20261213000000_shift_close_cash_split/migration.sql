@@ -1,0 +1,2 @@
+ALTER TABLE "shift_closes" ADD COLUMN "cash_sales_usd" INTEGER NOT NULL DEFAULT 0,
+ADD COLUMN "cash_sales_khr" INTEGER NOT NULL DEFAULT 0;

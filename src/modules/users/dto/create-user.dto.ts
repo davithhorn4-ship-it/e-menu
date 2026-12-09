@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -38,6 +39,17 @@ export class CreateUserDto extends UserLocationDto {
   @IsOptional()
   @IsEnum(Role)
   role?: Role;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description:
+      'The work shift (GET /staff-shifts) the person is on. null = none.',
+  })
+  @EmptyToNull()
+  @IsOptional()
+  @IsUUID()
+  staffShiftId?: string | null;
 
   @ApiPropertyOptional({
     example: '+85512345678',

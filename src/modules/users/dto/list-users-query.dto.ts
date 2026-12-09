@@ -7,6 +7,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -52,4 +53,12 @@ export class ListUsersQueryDto {
   })
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Only staff on this work shift (GET /staff-shifts)',
+  })
+  @IsOptional()
+  @IsUUID()
+  staffShiftId?: string;
 }
